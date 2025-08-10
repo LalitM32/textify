@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "dodopayments_api": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "dodopayments-mcp"
+      ],
+      "env": {
+        "DODO_PAYMENTS_API_KEY": "eKe3se10T_N_Fm3E.eXuiurOn9FzVny2ZJEOQ2HyTy7L7eKWNBYGNXJ1XJJsrtxkq",
+        "DODO_PAYMENTS_ENVIRONMENT": "Live_mode"
+      }
+    }
+  }
+}
