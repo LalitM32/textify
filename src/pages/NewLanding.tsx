@@ -1,10 +1,12 @@
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSupabase } from '@/contexts/SupabaseContext';
+import { useSubscription } from '@/hooks/use-subscription';
 import '../styles/new-landing.css';
 
 const NewLanding = () => {
-  const { user, loading } = useSupabase();
+  const { user, loading, signOut } = useSupabase();
+  const { subscriptionStatus, isTrialActive, trialDaysRemaining } = useSubscription();
   const navigate = useNavigate();
 
   // Redirect authenticated users to editor
@@ -228,33 +230,81 @@ const NewLanding = () => {
             TextBehind.AI
           </a>
           <ul className="nav-links">
-            <li className="nav-item">
-              <a href="#features" className="nav-link active">Features</a>
-            </li>
-            <li className="nav-item">
-              <a href="#examples" className="nav-link">Examples</a>
-            </li>
-            <li className="nav-item">
-              <a href="#pricing" className="nav-link">Pricing</a>
-            </li>
-            <li className="nav-item">
-              <a href="#about" className="nav-link">About</a>
-            </li>
-            <li className="nav-item">
-              <a href="#faq" className="nav-link">Help</a>
-            </li>
+            {user ? (
+              <>
+                <li className="nav-item">
+                  <a href="/editor" className="nav-link">Editor</a>
+                </li>
+                <li className="nav-item">
+                  <a href="/subscription" className="nav-link">
+                    Subscription
+                    {isTrialActive && trialDaysRemaining <= 1 && (
+                      <span className="trial-warning">!</span>
+                    )}
+                  </a>
+                </li>
+                <li className="nav-item">
+                  <button onClick={signOut} className="nav-link" style={{ background: 'none', border: 'none', cursor: 'pointer' }}>
+                    Sign Out
+                  </button>
+                </li>
+              </>
+            ) : (
+              <>
+                <li className="nav-item">
+                  <a href="#features" className="nav-link active">Features</a>
+                </li>
+                <li className="nav-item">
+                  <a href="#examples" className="nav-link">Examples</a>
+                </li>
+                <li className="nav-item">
+                  <a href="#pricing" className="nav-link">Pricing</a>
+                </li>
+                <li className="nav-item">
+                  <a href="#about" className="nav-link">About</a>
+                </li>
+                <li className="nav-item">
+                  <a href="#faq" className="nav-link">Help</a>
+                </li>
+              </>
+            )}
           </ul>
-          <a href="/signin" className="cta-nav">Get Started</a>
+          {user ? (
+            <div className="user-status">
+              {subscriptionStatus === 'trial' && (
+                <span className="trial-badge">
+                  Trial: {trialDaysRemaining} day{trialDaysRemaining === 1 ? '' : 's'}
+                </span>
+              )}
+              {subscriptionStatus === 'active' && (
+                <span className="active-badge">Plus Plan</span>
+              )}
+            </div>
+          ) : (
+            <a href="/signin" className="cta-nav">Get Started</a>
+          )}
           <button className="mobile-toggle" id="mobileToggle">
             <span id="toggleIcon">☰</span>
           </button>
           <div className="mobile-menu" id="mobileMenu">
-            <a href="#features" className="mobile-nav-link active">Features</a>
-            <a href="#examples" className="mobile-nav-link">Examples</a>
-            <a href="#pricing" className="mobile-nav-link">Pricing</a>
-            <a href="#about" className="mobile-nav-link">About</a>
-            <a href="#faq" className="mobile-nav-link">Help</a>
-            <a href="#" className="mobile-cta">Get Started</a>
+            {user ? (
+              <>
+                <a href="/editor" className="mobile-nav-link">Editor</a>
+                <a href="/subscription" className="mobile-nav-link">Subscription</a>
+                <button onClick={signOut} className="mobile-nav-link" style={{ background: 'none', border: 'none', textAlign: 'left', width: '100%' }}>
+                  Sign Out
+                </button>
+              </>
+            ) : (
+              <>
+                <a href="#features" className="mobile-nav-link active">Features</a>
+                <a href="#examples" className="mobile-nav-link">Examples</a>
+                <a href="#pricing" className="mobile-nav-link">Pricing</a>
+                <a href="#about" className="mobile-nav-link">About</a>
+                <a href="#faq" className="mobile-nav-link">Help</a>
+                <a href="/signin" className="mobile-cta">Get Started</a>
+              </>
+            )}
           </div>
         </nav>
       </header>

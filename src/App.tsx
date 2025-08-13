@@ -5,11 +5,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { SupabaseProvider } from "@/contexts/SupabaseContext";
+import { SubscriptionGuard } from "@/components/SubscriptionGuard";
 import Index from "./pages/Index";
 import NewLanding from "./pages/NewLanding";
 import Login from "./pages/Login";
 import SignIn from "./pages/SignIn";
 import AuthCallback from "./pages/AuthCallback";
+import Subscription from "./pages/Subscription";
+import SubscriptionTest from "./pages/SubscriptionTest";
 import ProtectedRoute from "./components/ProtectedRoute";
 import NotFound from "./pages/NotFound";
 import { PaymentSuccess } from "./pages/PaymentSuccess";
@@ -51,11 +54,23 @@ const App = () => (
               <Route path="/" element={<NewLanding />} />
               <Route path="/editor" element={
                 <ProtectedRoute>
-                  <Index />
+                  <SubscriptionGuard>
+                    <Index />
+                  </SubscriptionGuard>
                 </ProtectedRoute>
               } />
               <Route path="/signin" element={<SignIn />} />
               <Route path="/auth/callback" element={<AuthCallback />} />
+              <Route path="/subscription" element={
+                <ProtectedRoute>
+                  <Subscription />
+                </ProtectedRoute>
+              } />
+              <Route path="/subscription-test" element={
+                <ProtectedRoute>
+                  <SubscriptionTest />
+                </ProtectedRoute>
+              } />
               <Route path="/payment-success" element={<PaymentSuccess />} />
               <Route path="/payment-failure" element={<PaymentFailure />} />
 

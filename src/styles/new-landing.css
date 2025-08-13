@@ -179,6 +179,48 @@
   background-color: rgba(255, 255, 255, 0.08);
 }
 
+/* User Status */
+.user-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.trial-badge {
+  background-color: rgba(59, 130, 246, 0.1);
+  color: #60A5FA;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  border: 1px solid rgba(59, 130, 246, 0.2);
+}
+
+.active-badge {
+  background-color: rgba(34, 197, 94, 0.1);
+  color: #4ADE80;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  border: 1px solid rgba(34, 197, 94, 0.2);
+}
+
+.trial-warning {
+  background-color: #F59E0B;
+  color: #1F2121;
+  border-radius: 50%;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: bold;
+  margin-left: 4px;
+  animation: pulse 2s infinite;
+}
+
 /* CTA Button */
 .cta-nav {
   background-color: #E8E8E8;

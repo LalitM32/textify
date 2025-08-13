@@ -1,1 +1,57 @@
-import React, { useState } from 'react';\nimport { EdgeFunctionClient } from '@/lib/payments/EdgeFunctionClient';\n\nconst PaymentTest: React.FC = () => {\n  const [loading, setLoading] = useState(false);\n  const [result, setResult] = useState<any>(null);\n  const [error, setError] = useState<string | null>(null);\n\n  const client = new EdgeFunctionClient(\n    import.meta.env.VITE_SUPABASE_URL || 'https://lnckllmysrtzxyflcvun.supabase.co',\n    import.meta.env.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxuY2tsbG15c3J0enh5ZmxjdnVuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTQ0NjM0MjEsImV4cCI6MjA3MDAzOTQyMX0.jVDy18PWhw3p0XFTR-YZkkjDHdtiZ2OOuCtu-FQ1360'\n  );\n\n  const testCreateSubscription = async () => {\n    setLoading(true);\n    setError(null);\n    setResult(null);\n\n    try {\n      const response = await client.createSubscription({\n        productId: 'pdt_nYgdsmbwvDujGIBBlA9LE', // Pro plan - $20/month\n        quantity: 1,\n        customerEmail: 'test@example.com',\n        customerName: 'Test User',\n        returnUrl: window.location.origin + '/success',\n        metadata: {\n          source: 'payment_test_component',\n          timestamp: new Date().toISOString()\n        }\n      });\n\n      setResult(response);\n    } catch (err) {\n      setError(err instanceof Error ? err.message : 'Unknown error occurred');\n    } finally {\n      setLoading(false);\n    }\n  };\n\n  const testCreatePayment = async () => {\n    setLoading(true);\n    setError(null);\n    setResult(null);\n\n    try {\n      const response = await client.createPayment({\n        products: [{\n          productId: 'pdt_nYgdsmbwvDujGIBBlA9LE',\n          quantity: 1\n        }],\n        customerEmail: 'test@example.com',\n        customerName: 'Test User',\n        returnUrl: window.location.origin + '/success',\n        metadata: {\n          source: 'payment_test_component',\n          timestamp: new Date().toISOString()\n        }\n      });\n\n      setResult(response);\n    } catch (err) {\n      setError(err instanceof Error ? err.message : 'Unknown error occurred');\n    } finally {\n      setLoading(false);\n    }\n  };\n\n  return (\n    <div className=\"max-w-2xl mx-auto p-6 bg-white rounded-lg shadow-lg\">\n      <h2 className=\"text-2xl font-bold mb-6 text-gray-800\">Payment Integration Test</h2>\n      \n      <div className=\"space-y-4 mb-6\">\n        <button\n          onClick={testCreateSubscription}\n          disabled={loading}\n          className=\"w-full px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed\"\n        >\n          {loading ? 'Creating...' : 'Test Create Subscription (Pro Plan - $20/month)'}\n        </button>\n        \n        <button\n          onClick={testCreatePayment}\n          disabled={loading}\n          className=\"w-full px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed\"\n        >\n          {loading ? 'Creating...' : 'Test Create One-time Payment'}\n        </button>\n      </div>\n\n      {error && (\n        <div className=\"mb-4 p-4 bg-red-100 border border-red-400 text-red-700 rounded-md\">\n          <h3 className=\"font-semibold\">Error:</h3>\n          <p>{error}</p>\n        </div>\n      )}\n\n      {result && (\n        <div className=\"mb-4 p-4 bg-green-100 border border-green-400 text-green-700 rounded-md\">\n          <h3 className=\"font-semibold mb-2\">Result:</h3>\n          {result.success ? (\n            <div>\n              <p className=\"mb-2\">✅ Success!</p>\n              {result.checkout_url && (\n                <div className=\"mb-2\">\n                  <p className=\"font-medium\">Checkout URL:</p>\n                  <a \n                    href={result.checkout_url} \n                    target=\"_blank\" \n                    rel=\"noopener noreferrer\"\n                    className=\"text-blue-600 hover:text-blue-800 underline break-all\"\n                  >\n                    {result.checkout_url}\n                  </a>\n                </div>\n              )}\n              {result.payment_id && (\n                <p><span className=\"font-medium\">Payment ID:</span> {result.payment_id}</p>\n              )}\n              {result.subscription_id && (\n                <p><span className=\"font-medium\">Subscription ID:</span> {result.subscription_id}</p>\n              )}\n            </div>\n          ) : (\n            <p>❌ Failed: {result.error}</p>\n          )}\n          \n          <details className=\"mt-4\">\n            <summary className=\"cursor-pointer font-medium\">Raw Response</summary>\n            <pre className=\"mt-2 p-2 bg-gray-100 rounded text-xs overflow-auto\">\n              {JSON.stringify(result, null, 2)}\n            </pre>\n          </details>\n        </div>\n      )}\n\n      <div className=\"mt-6 p-4 bg-blue-50 border border-blue-200 rounded-md\">\n        <h3 className=\"font-semibold text-blue-800 mb-2\">Integration Info:</h3>\n        <ul className=\"text-sm text-blue-700 space-y-1\">\n          <li>• Edge Functions deployed and active</li>\n          <li>• Database tables created</li>\n          <li>• Webhook handler ready at: {client.getWebhookUrl()}</li>\n          <li>• Using Supabase project: lnckllmysrtzxyflcvun</li>\n        </ul>\n      </div>\n    </div>\n  );\n};\n\nexport default PaymentTest;
+// src/components/PaymentTest.tsx
+
+import { Button } from '@/components/ui/button';
+import { usePayment } from '@/hooks/use-payment';
+import { toast } from 'sonner';
+
+// --- IMPORTANT: PASTE YOUR ACTUAL LIVE PRODUCT ID HERE ---
+const LIVE_PRODUCT_ID = 'pdt_...'; // Example: 'pdt_nYgdsmbwvDujGIBBlA9LE'
+
+const PaymentTest = () => {
+  const { openCheckout, isLoading, error, isInitialized } = usePayment();
+
+  const handleTestPayment = async () => {
+    if (!isInitialized) {
+      toast.error('Payment service is not ready yet.');
+      return;
+    }
+
+    console.log(`Attempting to open checkout with Product ID: ${LIVE_PRODUCT_ID}`);
+    
+    try {
+      await openCheckout({
+        products: [
+          {
+            productId: LIVE_PRODUCT_ID,
+            quantity: 1,
+          },
+        ],
+        // Optional: Add a redirect URL for a better user experience
+        redirectUrl: `${window.location.origin}/payment-success`,
+        // Optional: Add customer details
+        queryParams: {
+            email: "customer@example.com"
+        }
+      });
+    } catch (e) {
+      // The usePayment hook already shows a toast, but we can log here too.
+      console.error("handleTestPayment caught an error:", e);
+    }
+  };
+
+  return (
+    <div className="p-4 m-4 border rounded-lg bg-gray-800 text-white">
+      <h3 className="font-bold text-lg mb-2">Payment Test Component</h3>
+      <p className="text-sm mb-4">
+        Click this button to test the Dodo Payments checkout flow.
+        Status: {isInitialized ? 'Ready' : 'Initializing...'}
+      </p>
+      <Button onClick={handleTestPayment} disabled={isLoading || !isInitialized}>
+        {isLoading ? 'Processing...' : 'Trigger Live Payment'}
+      </Button>
+      {error && <p className="text-red-500 mt-2">Error: {error}</p>}
+    </div>
+  );
+};
+
+export default PaymentTest;

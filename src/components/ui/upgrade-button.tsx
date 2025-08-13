@@ -2,8 +2,6 @@ import React, { useState } from 'react';
 import { UpgradeModal } from './upgrade-modal';
 import { toast } from 'sonner';
 import { usePayment } from '@/hooks/use-payment';
-import { usePaymentNotifications } from '@/hooks/use-payment-notifications';
-import { PAYMENT_CONSTANTS } from '@/lib/payment-constants';
 import { Loader2, CheckCircle, XCircle } from 'lucide-react';
 
 interface UpgradeButtonProps {
@@ -13,6 +11,8 @@ interface UpgradeButtonProps {
   customerEmail?: string;
   customerName?: string;
 }
+
+const LIVE_PIXORA_PRODUCT_ID = 'pdt_ebCV2SHf1zZrxB8IlMpHa';
 
 export const UpgradeButton: React.FC<UpgradeButtonProps> = ({ 
   onClick, 
@@ -30,21 +30,9 @@ export const UpgradeButton: React.FC<UpgradeButtonProps> = ({
     error, 
     clearError, 
     isInitialized,
-    lastPaymentEvent,
     isOpen: isCheckoutOpen
   } = usePayment();
-
-  // Enhanced payment notifications
-  const {
-    showPaymentSuccess,
-    showPaymentError
-  } = usePaymentNotifications(lastPaymentEvent, error, isLoading, {
-    showProcessing: true,
-    showSuccess: true,
-    showError: true,
-    showCancelled: true
-  });
-
+  
   const handleClick = async () => {
     if (disabled || isLoading) return;
 
@@ -58,13 +46,11 @@ export const UpgradeButton: React.FC<UpgradeButtonProps> = ({
       return;
     }
 
-    // Clear any previous errors
     if (error) {
       clearError();
     }
 
     try {
-      // Check if payment service is initialized
       if (!isInitialized) {
         toast.error('Payment system not ready', {
           description: 'Please try again in a moment.',
@@ -73,35 +59,31 @@ export const UpgradeButton: React.FC<UpgradeButtonProps> = ({
         return;
       }
 
-      // Open checkout with Plus subscription
-      await openCheckout({
+      console.log(`Attempting checkout for Product ID: ${LIVE_PIXORA_PRODUCT_ID}`);
+
+      // Construct a full, absolute URL for the redirect using window.location.origin.
+      const successUrl = `${window.location.origin}/payment-success`;
+      console.log(`Using redirect URL: ${successUrl}`);
+
+      const checkoutOptions = {
         products: [{
-          productId: PAYMENT_CONSTANTS.PRODUCTS.PLUS_SUBSCRIPTION.productId,
+          productId: LIVE_PIXORA_PRODUCT_ID,
           quantity: 1,
-          name: PAYMENT_CONSTANTS.PRODUCTS.PLUS_SUBSCRIPTION.name,
-          price: PAYMENT_CONSTANTS.PRODUCTS.PLUS_SUBSCRIPTION.price,
-          description: PAYMENT_CONSTANTS.PRODUCTS.PLUS_SUBSCRIPTION.description
         }],
-        customerEmail,
-        redirectUrl: `${window.location.origin}/payment-success`,
+        redirectUrl: successUrl, // Use the full, absolute URL
         queryParams: {
-          product: 'plus_subscription',
-          source: 'upgrade_button'
+          productName: 'Pixora Plan',
+          source: 'upgrade_button',
+          // Conditionally add the email to the query parameters only if it exists
+          ...(customerEmail && { email: customerEmail }),
         }
-      });
+      };
 
-      // Show loading toast
-      toast.loading('Opening checkout...', {
-        description: 'Redirecting you to secure payment.',
-        duration: 3000,
-      });
-
+      await openCheckout(checkoutOptions);
+      
     } catch (err) {
       console.error('Failed to open checkout:', err);
-      toast.error('Failed to open checkout', {
-        description: 'Please try again or contact support if the issue persists.',
-        duration: 5000,
-      });
+      // The usePayment hook should already be showing a toast for the error.
     }
   };
 
@@ -116,19 +98,17 @@ export const UpgradeButton: React.FC<UpgradeButtonProps> = ({
     }
   };
 
-  // Show error toast when error changes
-  React.useEffect(() => {
-    if (error) {
-      toast.error('Payment Error', {
-        description: error,
-        duration: 5000,
-      });
+  // Handle double-click to reset stuck state
+  const handleDoubleClick = () => {
+    if (isLoading && !isCheckoutOpen) {
+      console.log('Double-click detected - clearing stuck loading state');
+      clearError();
+      // This will trigger a re-render and should reset the state
     }
-  }, [error]);
+  };
 
   const isButtonDisabled = disabled || isLoading || !isInitialized;
 
-  // Determine button state and content
   const getButtonContent = () => {
     if (isLoading) {
       return (
@@ -138,7 +118,6 @@ export const UpgradeButton: React.FC<UpgradeButtonProps> = ({
         </>
       );
     }
-
     if (isCheckoutOpen) {
       return (
         <>
@@ -147,7 +126,6 @@ export const UpgradeButton: React.FC<UpgradeButtonProps> = ({
         </>
       );
     }
-
     if (error && !isInitialized) {
       return (
         <>
@@ -156,8 +134,7 @@ export const UpgradeButton: React.FC<UpgradeButtonProps> = ({
         </>
       );
     }
-
-    return <span className="button-text">Upgrade to Plus</span>;
+    return <span className="button-text">Upgrade to Pixora</span>;
   };
 
   return (
@@ -166,6 +143,7 @@ export const UpgradeButton: React.FC<UpgradeButtonProps> = ({
         <button
           className={`upgrade-button ${isPressed ? 'pressed' : ''} ${isButtonDisabled ? 'disabled' : ''} ${isLoading ? 'loading' : ''} ${isCheckoutOpen ? 'checkout-open' : ''} ${error && !isInitialized ? 'error' : ''}`}
           onClick={handleClick}
+          onDoubleClick={handleDoubleClick}
           onKeyDown={handleKeyDown}
           type="button"
           disabled={isButtonDisabled}
@@ -174,18 +152,19 @@ export const UpgradeButton: React.FC<UpgradeButtonProps> = ({
               ? 'Payment system unavailable' 
               : isCheckoutOpen 
                 ? 'Checkout is currently open'
-                : 'Upgrade to Plus subscription'
+                : isLoading
+                  ? 'Opening checkout... (double-click if stuck)'
+                  : 'Upgrade to Pixora subscription'
           }
         >
           {getButtonContent()}
         </button>
       
-      <style jsx>{`
+      <style>{`
         .upgrade-button-container {
           width: 100%;
           margin-top: 16px;
         }
-
         .upgrade-button {
           width: 100%;
           padding: 12px;
@@ -206,117 +185,50 @@ export const UpgradeButton: React.FC<UpgradeButtonProps> = ({
           align-items: center;
           justify-content: center;
         }
-
-        .upgrade-button::before {
-          content: '';
-          position: absolute;
-          top: 0;
-          left: -100%;
-          width: 100%;
-          height: 100%;
-          background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.3), transparent);
-          transition: left 0.5s ease;
-        }
-
         .upgrade-button:hover {
           background: #f5f5f5;
           border-color: #d4d4d4;
           transform: translateY(-2px);
           box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
         }
-
-        .upgrade-button:hover::before {
-          left: 100%;
-        }
-
-        .upgrade-button:active {
-          background: #e5e5e5;
-          transform: translateY(-1px);
-          box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
-        }
-
-        .upgrade-button:focus-visible {
-          outline: 2px solid #20B2AA;
-          outline-offset: 2px;
-        }
-
         .upgrade-button.disabled {
           opacity: 0.6;
           cursor: not-allowed;
           pointer-events: none;
         }
-
         .upgrade-button.loading {
           background: #f0f0f0;
           cursor: wait;
         }
-
-        .upgrade-button.loading:hover {
-          background: #f0f0f0;
-          transform: none;
-          box-shadow: none;
+        .button-text {
+          white-space: nowrap;
         }
-
+        .upgrade-button:active {
+          background: #e5e5e5;
+          transform: translateY(-1px);
+          box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
+        }
+        .upgrade-button:focus-visible {
+          outline: 2px solid #20B2AA;
+          outline-offset: 2px;
+        }
         .upgrade-button.checkout-open {
           background: #f0f9ff;
           border-color: #0ea5e9;
           color: #0369a1;
         }
-
-        .upgrade-button.checkout-open:hover {
-          background: #e0f2fe;
-          border-color: #0284c7;
-        }
-
         .upgrade-button.error {
           background: #fef2f2;
           border-color: #fca5a5;
           color: #dc2626;
         }
-
-        .upgrade-button.error:hover {
-          background: #fee2e2;
-          border-color: #f87171;
-        }
-
         @keyframes buttonPress {
           0% { transform: scale(1); }
           50% { transform: scale(0.98); }
           100% { transform: scale(1); }
         }
-
         .upgrade-button.pressed {
           animation: buttonPress 0.2s ease-out;
-        }
-
-        .button-text {
-          white-space: nowrap;
-        }
-
-        /* Responsive adjustments to match sidebar patterns */
-        @media (max-width: 1023px) {
-          .upgrade-button {
-            padding: 14px;
-            font-size: 16px;
-            min-height: 48px;
-          }
-        }
-
-        @media (max-width: 767px) {
-          .upgrade-button {
-            padding: 16px;
-            font-size: 16px;
-            min-height: 52px;
-            border-radius: 10px;
-          }
-        }
-
-        @media (max-width: 479px) {
-          .upgrade-button {
-            padding: 14px;
-            font-size: 15px;
-            min-height: 48px;
-          }
         }
       `}</style>
       </div>

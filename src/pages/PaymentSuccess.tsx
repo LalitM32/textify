@@ -2,9 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { CheckCircle, ArrowRight, Download, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useSubscription } from '@/hooks/use-subscription';
+import { toast } from 'sonner';
 
 export const PaymentSuccess: React.FC = () => {
   const [searchParams] = useSearchParams();
+  const { refreshProfile } = useSubscription();
   const [paymentDetails, setPaymentDetails] = useState<{
     paymentId?: string;
     product?: string;
@@ -28,7 +31,22 @@ export const PaymentSuccess: React.FC = () => {
       // Analytics tracking could be added here
       console.log('Payment successful:', { paymentId, product, source });
     }
-  }, [searchParams]);
+
+    // Refresh subscription profile to get latest status
+    const refreshSubscription = async () => {
+      try {
+        await refreshProfile();
+        toast.success('Subscription activated successfully!');
+      } catch (error) {
+        console.error('Error refreshing subscription:', error);
+        toast.error('Payment successful, but please refresh the page to see your updated subscription status.');
+      }
+    };
+
+    // Delay refresh to allow webhook processing
+    const timeoutId = setTimeout(refreshSubscription, 2000);
+    return () => clearTimeout(timeoutId);
+  }, [searchParams, refreshProfile]);
 
   const getProductName = (product?: string) => {
     switch (product) {

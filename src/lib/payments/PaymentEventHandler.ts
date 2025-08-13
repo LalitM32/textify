@@ -1,396 +1,140 @@
-import type { PaymentEvent, PaymentError, PaymentErrorType } from './types';
-
-export interface PaymentEventHandlerOptions {
-  onCheckoutOpened?: (event: PaymentEvent) => void;
-  onCheckoutClosed?: (event: PaymentEvent) => void;
-  onCheckoutRedirect?: (event: PaymentEvent) => void;
-  onCheckoutError?: (event: PaymentEvent) => void;
-  onError?: (error: PaymentError) => void;
-}
-
-export interface PaymentEventState {
-  isCheckoutOpen: boolean;
-  isLoading: boolean;
-  lastEvent: PaymentEvent | null;
-  error: PaymentError | null;
-  paymentId: string | null;
-}
+import type { CheckoutEvent, PaymentEvent, PaymentError, PaymentEventHandlers } from './types';
+import { SubscriptionWebhookHandler } from '@/lib/subscription/WebhookHandler';
+import { toast } from 'sonner';
 
 export class PaymentEventHandler {
-  private state: PaymentEventState;
-  private options: PaymentEventHandlerOptions;
-  private eventListeners: Map<string, Set<(event: PaymentEvent) => void>>;
+  private handlers: PaymentEventHandlers;
 
-  constructor(options: PaymentEventHandlerOptions = {}) {
-    this.options = options;
-    this.state = {
-      isCheckoutOpen: false,
-      isLoading: false,
-      lastEvent: null,
-      error: null,
-      paymentId: null
-    };
-    this.eventListeners = new Map();
-    
-    this.initializeEventListeners();
+  constructor(handlers: PaymentEventHandlers) {
+    this.handlers = handlers;
   }
 
-  /**
-   * Get the current payment event state
-   */
-  public getState(): PaymentEventState {
-    return { ...this.state };
-  }
-
-  /**
-   * Handle a payment event
-   */
-  public handleEvent(event: PaymentEvent): void {
+  public async handleEvent(event: PaymentEvent): Promise<void> {
     try {
-      this.validateEvent(event);
-      this.updateState(event);
-      this.processEvent(event);
-      this.notifyListeners(event);
-    } catch (error) {
-      const paymentError = this.createError(
-        'SDK_ERROR',
-        `Failed to handle payment event: ${error instanceof Error ? error.message : 'Unknown error'}`,
-        'EVENT_HANDLING_ERROR',
-        { originalEvent: event, error }
-      );
-      this.handleError(paymentError);
-    }
-  }
+      console.log('PaymentEventHandler received event:', event.event_type, event.data);
+      
+      switch (event.event_type) {
+        case 'checkout.opened':
+          console.log('Handling checkout.opened event');
+          this.handlers.onCheckoutOpened(event);
+          break;
+        case 'checkout.closed':
+          console.log('Handling checkout.closed event');
+          this.handlers.onCheckoutClosed(event);
+          break;
+        case 'checkout.redirect':
+          console.log('Handling checkout.redirect event');
+          this.handlers.onCheckoutRedirect(event);
+          break;
+        case 'checkout.error':
+          console.log('Handling checkout.error event');
+          // 1. We create a fallback `data` object to prevent crashes if `event.data` is null or undefined.
+          const errorData = event.data || {};
 
-  /**
-   * Add an event listener for a specific event type
-   */
-  public addEventListener(eventType: PaymentEvent['event_type'], listener: (event: PaymentEvent) => void): void {
-    if (!this.eventListeners.has(eventType)) {
-      this.eventListeners.set(eventType, new Set());
-    }
-    this.eventListeners.get(eventType)!.add(listener);
-  }
+          // 2. We safely find the error message from multiple possible locations.
+          const errorMessage =
+            errorData.error || // The most likely place for the message
+            (errorData.details && errorData.details.message) ||
+            'An unknown error occurred during checkout.';
 
-  /**
-   * Remove an event listener
-   */
-  public removeEventListener(eventType: PaymentEvent['event_type'], listener: (event: PaymentEvent) => void): void {
-    const listeners = this.eventListeners.get(eventType);
-    if (listeners) {
-      listeners.delete(listener);
-      if (listeners.size === 0) {
-        this.eventListeners.delete(eventType);
+          // 3. We construct a new, robust error event that we know is correctly formatted.
+          const robustErrorEvent: PaymentEvent = {
+            event_type: 'checkout.error',
+            data: {
+              ...errorData, // Keep original data if it exists
+              error: errorMessage, // Ensure the 'error' property is set
+            },
+          };
+
+          // 4. We call the onCheckoutError handler with our safe, robust event.
+          this.handlers.onCheckoutError(robustErrorEvent);
+          
+          // Also call the general onError handler
+          const paymentError: PaymentError = {
+            type: 'SDK_ERROR',
+            message: errorMessage,
+            code: errorData.code || 'CHECKOUT_ERROR',
+            details: errorData,
+          };
+          this.handlers.onError(paymentError);
+          break;
+        case 'payment.succeeded':
+          console.log('Handling payment.succeeded event');
+          await this.handlePaymentSuccess(event);
+          break;
+        case 'subscription.active':
+        case 'subscription.renewed':
+        case 'subscription.cancelled':
+        case 'subscription.expired':
+          console.log('Handling subscription event:', event.event_type);
+          await this.handleSubscriptionEvent(event);
+          break;
+        default:
+          console.warn('Unhandled payment event type:', event.event_type);
+          break;
       }
+    } catch (err) {
+      // This is a failsafe for if our *own* handler logic has a bug.
+      console.error('Error within PaymentEventHandler itself:', err);
+      const internalError: PaymentError = {
+        type: 'EVENT_HANDLING_ERROR',
+        message: 'Failed to process a payment event internally.',
+        code: 'INTERNAL_HANDLER_FAILURE',
+        details: { originalEvent: event, handlerError: err instanceof Error ? err.message : String(err) },
+      };
+      this.handlers.onError(internalError);
     }
   }
 
-  /**
-   * Clear all event listeners
-   */
-  public clearEventListeners(): void {
-    this.eventListeners.clear();
-  }
-
-  /**
-   * Reset the event handler state
-   */
-  public reset(): void {
-    this.state = {
-      isCheckoutOpen: false,
-      isLoading: false,
-      lastEvent: null,
-      error: null,
-      paymentId: null
-    };
-  }
-
-  /**
-   * Set loading state
-   */
-  public setLoading(isLoading: boolean): void {
-    this.state.isLoading = isLoading;
-  }
-
-  /**
-   * Get the last error
-   */
-  public getLastError(): PaymentError | null {
-    return this.state.error;
-  }
-
-  /**
-   * Clear the current error
-   */
-  public clearError(): void {
-    this.state.error = null;
-  }
-
-  /**
-   * Check if checkout is currently open
-   */
-  public isCheckoutOpen(): boolean {
-    return this.state.isCheckoutOpen;
-  }
-
-  /**
-   * Get the current payment ID
-   */
-  public getPaymentId(): string | null {
-    return this.state.paymentId;
-  }
-
-  /**
-   * Update event handler options
-   */
-  public updateOptions(options: Partial<PaymentEventHandlerOptions>): void {
-    this.options = { ...this.options, ...options };
-  }
-
-  /**
-   * Initialize default event listeners based on options
-   */
-  private initializeEventListeners(): void {
-    if (this.options.onCheckoutOpened) {
-      this.addEventListener('checkout.opened', this.options.onCheckoutOpened);
-    }
-    if (this.options.onCheckoutClosed) {
-      this.addEventListener('checkout.closed', this.options.onCheckoutClosed);
-    }
-    if (this.options.onCheckoutRedirect) {
-      this.addEventListener('checkout.redirect', this.options.onCheckoutRedirect);
-    }
-    if (this.options.onCheckoutError) {
-      this.addEventListener('checkout.error', this.options.onCheckoutError);
-    }
-  }
-
-  /**
-   * Validate a payment event
-   */
-  private validateEvent(event: PaymentEvent): void {
-    if (!event || typeof event !== 'object') {
-      throw new Error('Invalid event: Event must be an object');
-    }
-
-    if (!event.event_type) {
-      throw new Error('Invalid event: Missing event_type');
-    }
-
-    const validEventTypes: PaymentEvent['event_type'][] = [
-      'checkout.opened',
-      'checkout.closed',
-      'checkout.redirect',
-      'checkout.error'
-    ];
-
-    if (!validEventTypes.includes(event.event_type)) {
-      throw new Error(`Invalid event: Unknown event_type '${event.event_type}'`);
-    }
-
-    // Validate event data based on event type
-    if (event.event_type === 'checkout.error' && !event.data?.error) {
-      throw new Error('Invalid event: checkout.error events must include error data');
-    }
-
-    if (event.event_type === 'checkout.redirect' && !event.data?.paymentId) {
-      throw new Error('Invalid event: checkout.redirect events should include paymentId');
-    }
-  }
-
-  /**
-   * Update internal state based on event
-   */
-  private updateState(event: PaymentEvent): void {
-    this.state.lastEvent = event;
-    this.state.error = null; // Clear previous errors on new events
-
-    switch (event.event_type) {
-      case 'checkout.opened':
-        this.state.isCheckoutOpen = true;
-        this.state.isLoading = false;
-        break;
-
-      case 'checkout.closed':
-        this.state.isCheckoutOpen = false;
-        this.state.isLoading = false;
-        this.state.paymentId = null;
-        break;
-
-      case 'checkout.redirect':
-        this.state.isCheckoutOpen = false;
-        this.state.isLoading = true;
-        if (event.data?.paymentId) {
-          this.state.paymentId = event.data.paymentId;
-        }
-        break;
-
-      case 'checkout.error':
-        this.state.isCheckoutOpen = false;
-        this.state.isLoading = false;
-        if (event.data?.error) {
-          this.state.error = this.createError(
-            'PAYMENT_DECLINED',
-            event.data.error,
-            'CHECKOUT_ERROR',
-            { originalEvent: event }
-          );
-        }
-        break;
-    }
-  }
-
-  /**
-   * Process event with specific business logic
-   */
-  private processEvent(event: PaymentEvent): void {
-    switch (event.event_type) {
-      case 'checkout.opened':
-        this.handleCheckoutOpened(event);
-        break;
-
-      case 'checkout.closed':
-        this.handleCheckoutClosed(event);
-        break;
-
-      case 'checkout.redirect':
-        this.handleCheckoutRedirect(event);
-        break;
-
-      case 'checkout.error':
-        this.handleCheckoutError(event);
-        break;
-    }
-  }
-
-  /**
-   * Handle checkout opened event
-   */
-  private handleCheckoutOpened(event: PaymentEvent): void {
-    // Log successful checkout opening
-    console.log('Checkout opened successfully', event);
-    
-    // Additional business logic can be added here
-    // For example: analytics tracking, UI updates, etc.
-  }
-
-  /**
-   * Handle checkout closed event
-   */
-  private handleCheckoutClosed(event: PaymentEvent): void {
-    // Log checkout closure
-    console.log('Checkout closed', event);
-    
-    // Additional business logic can be added here
-    // For example: cleanup, analytics tracking, etc.
-  }
-
-  /**
-   * Handle checkout redirect event
-   */
-  private handleCheckoutRedirect(event: PaymentEvent): void {
-    // Log successful payment redirect
-    console.log('Payment redirect initiated', event);
-    
-    // Additional business logic can be added here
-    // For example: prepare success page, analytics tracking, etc.
-  }
-
-  /**
-   * Handle checkout error event
-   */
-  private handleCheckoutError(event: PaymentEvent): void {
-    // Log checkout error
-    console.error('Checkout error occurred', event);
-    
-    // Create and handle payment error
-    if (event.data?.error) {
-      const paymentError = this.createError(
-        'PAYMENT_DECLINED',
-        event.data.error,
-        'CHECKOUT_ERROR',
-        { originalEvent: event }
-      );
-      this.handleError(paymentError);
-    }
-  }
-
-  /**
-   * Notify all registered listeners for an event type
-   */
-  private notifyListeners(event: PaymentEvent): void {
-    const listeners = this.eventListeners.get(event.event_type);
-    if (listeners) {
-      listeners.forEach(listener => {
-        try {
-          listener(event);
-        } catch (error) {
-          console.error(`Error in event listener for ${event.event_type}:`, error);
-          // Don't throw here to prevent one bad listener from breaking others
-        }
+  private async handlePaymentSuccess(event: PaymentEvent): Promise<void> {
+    try {
+      // Process the webhook event to update subscription status
+      await SubscriptionWebhookHandler.processWebhookEvent({
+        type: event.event_type,
+        data: event.data || {}
       });
+
+      toast.success('Payment successful! Your subscription has been activated.');
+      
+      // Call the checkout closed handler to update UI state
+      this.handlers.onCheckoutClosed(event);
+    } catch (error) {
+      console.error('Error processing payment success:', error);
+      toast.error('Payment was successful, but there was an issue activating your subscription. Please contact support.');
     }
   }
 
-  /**
-   * Handle payment errors
-   */
-  private handleError(error: PaymentError): void {
-    this.state.error = error;
-    
-    // Call error handler if provided
-    if (this.options.onError) {
-      try {
-        this.options.onError(error);
-      } catch (handlerError) {
-        console.error('Error in error handler:', handlerError);
+  private async handleSubscriptionEvent(event: PaymentEvent): Promise<void> {
+    try {
+      // Process the webhook event to update subscription status
+      await SubscriptionWebhookHandler.processWebhookEvent({
+        type: event.event_type,
+        data: event.data || {}
+      });
+
+      // Show appropriate toast message
+      switch (event.event_type) {
+        case 'subscription.active':
+          toast.success('Your subscription has been activated!');
+          break;
+        case 'subscription.renewed':
+          toast.success('Your subscription has been renewed!');
+          break;
+        case 'subscription.cancelled':
+          toast.info('Your subscription has been cancelled.');
+          break;
+        case 'subscription.expired':
+          toast.warning('Your subscription has expired.');
+          break;
       }
+    } catch (error) {
+      console.error('Error processing subscription event:', error);
+      toast.error('There was an issue updating your subscription status. Please contact support.');
     }
-    
-    // Log error for debugging
-    console.error('Payment error:', error);
   }
 
-  /**
-   * Create a standardized payment error
-   */
-  private createError(
-    type: PaymentErrorType,
-    message: string,
-    code?: string,
-    details?: Record<string, any>
-  ): PaymentError {
-    return {
-      type,
-      message,
-      code,
-      details,
-      timestamp: new Date()
-    };
-  }
-
-  /**
-   * Get event statistics for debugging
-   */
-  public getEventStatistics(): {
-    totalEvents: number;
-    eventsByType: Record<string, number>;
-    lastEventTime: Date | null;
-    hasActiveListeners: boolean;
-  } {
-    const eventsByType: Record<string, number> = {};
-    let totalListeners = 0;
-
-    this.eventListeners.forEach((listeners, eventType) => {
-      eventsByType[eventType] = listeners.size;
-      totalListeners += listeners.size;
-    });
-
-    return {
-      totalEvents: this.state.lastEvent ? 1 : 0, // This could be enhanced to track all events
-      eventsByType,
-      lastEventTime: this.state.lastEvent ? new Date() : null,
-      hasActiveListeners: totalListeners > 0
-    };
+  public clearEventListeners(): void {
+    // If you need to clear listeners, implement the logic here.
+    // For now, this can be a placeholder.
   }
 }

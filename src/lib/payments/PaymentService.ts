@@ -1,395 +1,129 @@
-import { DodoPayments } from 'dodopayments-checkout';
-import type { 
-  PaymentConfig, 
-  CheckoutOptions, 
-  PaymentEvent, 
-  PaymentError, 
-  PaymentErrorType 
-} from './types';
-import { PaymentErrorHandler, DetailedPaymentErrorType, type EnhancedPaymentError } from './errors/PaymentErrorHandler';
-import { RetryManager, withRetry } from './errors/RetryManager';
-import { ErrorRecoveryService } from './errors/ErrorRecoveryService';
-import { PaymentValidator } from './validation/PaymentValidator';
-import { SecurityManager } from './security/SecurityManager';
+// src/lib/payments/PaymentService.ts
+
+import { DodoPayments, CheckoutEvent, InitializeOptions } from 'dodopayments-checkout';
+import type { CheckoutOptions, PaymentConfig, PaymentEvent, PaymentEventListener } from './types';
+import { ConfigurationManager } from './ConfigurationManager';
+
+// --- THIS IS THE SINGLETON PATTERN ---
+let instance: PaymentService | null = null;
 
 export class PaymentService {
   private config: PaymentConfig;
-  private isInitialized: boolean = false;
-  private dodoPayments: DodoPayments | null = null;
-  private eventListeners: Map<string, (event: PaymentEvent) => void> = new Map();
-  private errorHandler: PaymentErrorHandler;
-  private retryManager: RetryManager;
-  private recoveryService: ErrorRecoveryService;
-  private validator: PaymentValidator;
-  private securityManager: SecurityManager;
+  private eventListeners: Map<string, PaymentEventListener[]> = new Map();
+  private isInitialized = false;
 
-  constructor(config: PaymentConfig) {
+  // The constructor is now private to prevent creating new instances directly
+  private constructor(config: PaymentConfig) {
     this.config = config;
-    this.errorHandler = PaymentErrorHandler.getInstance();
-    this.retryManager = RetryManager.getInstance();
-    this.recoveryService = ErrorRecoveryService.getInstance();
-    this.validator = PaymentValidator.getInstance();
-    this.securityManager = SecurityManager.getInstance();
   }
 
-  /**
-   * Initialize the Dodo Payments SDK with current configuration
-   */
+  // This is the ONLY way to get an instance of the service
+  public static getInstance(): PaymentService {
+    if (!instance) {
+      // It will only be created once
+      const configManager = new ConfigurationManager();
+      if (!configManager.validateApiKeys()) {
+        throw new Error('Cannot create PaymentService: Invalid configuration.');
+      }
+      const config = configManager.getPaymentConfig();
+      instance = new PaymentService(config);
+    }
+    return instance;
+  }
+
+  // Initialization is now separate and idempotent
   public async initialize(): Promise<void> {
-    const operationId = `initialize-${Date.now()}`;
-    
+    if (this.isInitialized) {
+      return;
+    }
+
     try {
-      await withRetry(async () => {
-        // Validate configuration before initialization
-        if (!this.validateConfiguration()) {
-          throw this.errorHandler.createEnhancedError(
-            'Invalid payment configuration provided',
-            DetailedPaymentErrorType.MISSING_CONFIGURATION,
-            { config: this.config }
-          );
-        }
+      console.log('Attempting to initialize DodoPayments SDK with mode:', this.config.mode);
 
-        // Initialize the SDK
-        this.dodoPayments = new DodoPayments({
-          apiKey: this.config.apiKey,
-          mode: this.config.mode,
-          theme: this.config.theme,
-          linkType: this.config.linkType
-        });
+      const initOptions: InitializeOptions = {
+        mode: this.config.mode,
+        displayType: 'overlay',
+        linkType: 'static', // <-- This is the required fix
+        onEvent: this.handleDodoEvent.bind(this),
+      };
 
-        // Set up event listeners
-        this.setupEventListeners();
+      // We explicitly check if the library is available on the window
+      if (typeof DodoPayments === 'undefined' || !DodoPayments.Initialize) {
+          throw new Error('DodoPayments SDK is not available on the window object.');
+      }
 
-        this.isInitialized = true;
-      }, operationId, RetryManager.createSDKRetryConfig());
+      await DodoPayments.Initialize(initOptions);
+      this.isInitialized = true;
+      console.log('DodoPayments SDK initialized successfully.');
     } catch (error) {
-      this.isInitialized = false;
-      
-      // Create enhanced error and attempt recovery
-      const enhancedError = this.errorHandler.createEnhancedError(
-        error as Error,
-        DetailedPaymentErrorType.SDK_INITIALIZATION_FAILED,
-        { operationId, config: this.config }
-      );
-      
-      // Attempt automatic recovery
-      await this.recoveryService.attemptRecovery(enhancedError, { operationId });
-      
-      throw enhancedError;
+      console.error('Fatal error during DodoPayments SDK initialization:', error);
+      throw new Error('Failed to initialize the core payment SDK.');
     }
   }
+  
+  private handleDodoEvent(event: CheckoutEvent): void {
+    const paymentEvent: PaymentEvent = {
+      event_type: event.event_type,
+      data: event.data,
+    };
+    this.dispatchEvent(paymentEvent);
+  }
 
-  /**
-   * Open checkout with specified options
-   */
   public async openCheckout(options: CheckoutOptions): Promise<void> {
-    if (!this.isInitialized || !this.dodoPayments) {
-      throw this.errorHandler.createEnhancedError(
-        'Payment service not initialized. Call initialize() first.',
-        DetailedPaymentErrorType.SDK_NOT_LOADED
-      );
+    if (!this.isInitialized) {
+      throw new Error('PaymentService not initialized. Cannot open checkout.');
     }
-
-    // Check if checkout is already open
-    if (this.isCheckoutOpen()) {
-      throw this.errorHandler.createEnhancedError(
-        'Checkout is already open. Please close the existing checkout first.',
-        DetailedPaymentErrorType.CHECKOUT_ALREADY_OPEN
-      );
-    }
-
-    const operationId = `openCheckout-${Date.now()}`;
-    
     try {
-      await withRetry(async () => {
-        // Validate checkout options
-        this.validateCheckoutOptions(options);
-
-        // Open checkout using the SDK
-        await this.dodoPayments!.openCheckout(options);
-      }, operationId, RetryManager.createNetworkRetryConfig({ maxAttempts: 2 }));
+      await DodoPayments.Checkout.open(options);
     } catch (error) {
-      // Create enhanced error
-      const enhancedError = this.errorHandler.createEnhancedError(
-        error as Error,
-        undefined,
-        { operationId, options }
-      );
-      
-      // Attempt automatic recovery
-      await this.recoveryService.attemptRecovery(enhancedError, { operationId });
-      
-      throw enhancedError;
+      console.error('Error opening Dodo Checkout:', error);
+      // Let's throw a more specific error to see if we can get more details
+      const detailedError = error instanceof Error ? error.message : String(error);
+      throw new Error(`Failed to open checkout overlay. SDK Error: ${detailedError}`);
     }
   }
 
-  /**
-   * Close the checkout overlay
-   */
   public closeCheckout(): void {
-    if (this.dodoPayments) {
-      this.dodoPayments.closeCheckout();
+    if (this.isInitialized) {
+      DodoPayments.Checkout.close();
+    }
+  }
+  
+  // All other methods (addEventListener, cleanup, etc.) remain the same
+  public addEventListener(type: string, listener: PaymentEventListener): void {
+    const listeners = this.eventListeners.get(type) || [];
+    this.eventListeners.set(type, [...listeners, listener]);
+  }
+
+  public removeEventListener(type: string, listener: PaymentEventListener): void {
+    const listeners = this.eventListeners.get(type) || [];
+    const filteredListeners = listeners.filter(l => l !== listener);
+    if (filteredListeners.length === 0) {
+      this.eventListeners.delete(type);
+    } else {
+      this.eventListeners.set(type, filteredListeners);
     }
   }
 
-  /**
-   * Check if checkout is currently open
-   */
-  public isCheckoutOpen(): boolean {
-    return this.dodoPayments?.isCheckoutOpen() ?? false;
+  private dispatchEvent(event: PaymentEvent): void {
+    const wildcardListeners = this.eventListeners.get('*') || [];
+    const specificListeners = this.eventListeners.get(event.event_type) || [];
+    [...wildcardListeners, ...specificListeners].forEach(listener => {
+      try {
+        const result = listener(event);
+        // Handle async listeners
+        if (result instanceof Promise) {
+          result.catch(error => {
+            console.error('Error in async payment event listener:', error);
+          });
+        }
+      } catch (error) {
+        console.error('Error in payment event listener:', error);
+      }
+    });
   }
 
-  /**
-   * Update configuration and reinitialize if needed
-   */
-  public updateConfig(config: Partial<PaymentConfig>): void {
-    const wasInitialized = this.isInitialized;
-    
-    // Update configuration
-    this.config = { ...this.config, ...config };
-    
-    // Reinitialize if service was previously initialized
-    if (wasInitialized) {
-      this.cleanup();
-      this.initialize().catch(error => {
-        console.error('Failed to reinitialize payment service:', error);
-      });
-    }
-  }
-
-  /**
-   * Add event listener for payment events
-   */
-  public addEventListener(eventType: string, callback: (event: PaymentEvent) => void): void {
-    this.eventListeners.set(eventType, callback);
-  }
-
-  /**
-   * Remove event listener
-   */
-  public removeEventListener(eventType: string): void {
-    this.eventListeners.delete(eventType);
-  }
-
-  /**
-   * Get current configuration
-   */
-  public getConfig(): PaymentConfig {
-    return { ...this.config };
-  }
-
-  /**
-   * Check if service is initialized
-   */
-  public getIsInitialized(): boolean {
-    return this.isInitialized;
-  }
-
-  /**
-   * Cleanup resources and event listeners
-   */
   public cleanup(): void {
-    // Abort any active retry operations
-    this.retryManager.abortAllRetries();
-    
-    if (this.dodoPayments) {
-      this.dodoPayments.cleanup?.();
-      this.dodoPayments = null;
-    }
     this.eventListeners.clear();
-    this.isInitialized = false;
-  }
-
-  /**
-   * Validate payment configuration
-   */
-  private validateConfiguration(): boolean {
-    // Perform comprehensive validation
-    const validation = this.validator.validatePaymentConfig(this.config);
-    
-    if (!validation.isValid) {
-      const errorMessages = validation.errors.map(error => error.message);
-      throw this.errorHandler.createEnhancedError(
-        `Configuration validation failed: ${errorMessages.join(', ')}`,
-        DetailedPaymentErrorType.MISSING_CONFIGURATION,
-        { 
-          validationErrors: validation.errors,
-          validationWarnings: validation.warnings,
-          config: this.securityManager.sanitizeForLogging(this.config)
-        }
-      );
-    }
-
-    // Perform security audit
-    const securityAudit = this.securityManager.auditSecurity(this.config);
-    
-    if (!securityAudit.passed) {
-      const criticalIssues = securityAudit.issues.filter(issue => issue.severity === 'critical');
-      if (criticalIssues.length > 0) {
-        const criticalMessages = criticalIssues.map(issue => issue.message);
-        throw this.errorHandler.createEnhancedError(
-          `Critical security issues found: ${criticalMessages.join(', ')}`,
-          DetailedPaymentErrorType.INVALID_API_KEY,
-          { 
-            securityAudit,
-            config: this.securityManager.sanitizeForLogging(this.config)
-          }
-        );
-      }
-    }
-
-    // Log warnings if any
-    if (validation.warnings && validation.warnings.length > 0) {
-      console.warn('Configuration validation warnings:', validation.warnings);
-    }
-
-    if (securityAudit.issues.length > 0) {
-      console.warn('Security audit issues:', securityAudit.issues);
-    }
-
-    if (securityAudit.recommendations.length > 0) {
-      console.info('Security recommendations:', securityAudit.recommendations);
-    }
-
-    return true;
-  }
-
-  /**
-   * Validate checkout options
-   */
-  private validateCheckoutOptions(options: CheckoutOptions): void {
-    const validation = this.validator.validateCheckoutOptions(options);
-    
-    if (!validation.isValid) {
-      const firstError = validation.errors[0];
-      let detailedType: DetailedPaymentErrorType;
-      
-      switch (firstError.code) {
-        case 'MISSING_REQUIRED_FIELD':
-          detailedType = DetailedPaymentErrorType.MISSING_REQUIRED_FIELD;
-          break;
-        case 'INVALID_PRODUCT_ID_FORMAT':
-        case 'MISSING_PRODUCT_ID':
-          detailedType = DetailedPaymentErrorType.INVALID_PRODUCT_ID;
-          break;
-        case 'INVALID_QUANTITY_VALUE':
-        case 'INVALID_QUANTITY_TYPE':
-          detailedType = DetailedPaymentErrorType.INVALID_QUANTITY;
-          break;
-        case 'INVALID_EMAIL_FORMAT':
-        case 'INVALID_EMAIL_CHARACTERS':
-          detailedType = DetailedPaymentErrorType.INVALID_EMAIL;
-          break;
-        case 'POTENTIAL_XSS_DETECTED':
-        case 'POTENTIAL_SQL_INJECTION_DETECTED':
-          detailedType = DetailedPaymentErrorType.INVALID_CARD; // Using as generic validation error
-          break;
-        default:
-          detailedType = DetailedPaymentErrorType.MISSING_REQUIRED_FIELD;
-      }
-      
-      throw this.errorHandler.createEnhancedError(
-        firstError.message,
-        detailedType,
-        { 
-          validationErrors: validation.errors,
-          validationWarnings: validation.warnings,
-          options: this.securityManager.sanitizeForLogging(options)
-        }
-      );
-    }
-
-    // Log warnings if any
-    if (validation.warnings && validation.warnings.length > 0) {
-      console.warn('Checkout validation warnings:', validation.warnings);
-    }
-  }
-
-  /**
-   * Set up event listeners for payment events
-   */
-  private setupEventListeners(): void {
-    if (!this.dodoPayments) return;
-
-    // Listen for checkout events
-    this.dodoPayments.on('checkout.opened', (data: any) => {
-      this.handlePaymentEvent({
-        event_type: 'checkout.opened',
-        data
-      });
-    });
-
-    this.dodoPayments.on('checkout.closed', (data: any) => {
-      this.handlePaymentEvent({
-        event_type: 'checkout.closed',
-        data
-      });
-    });
-
-    this.dodoPayments.on('checkout.redirect', (data: any) => {
-      this.handlePaymentEvent({
-        event_type: 'checkout.redirect',
-        data
-      });
-    });
-
-    this.dodoPayments.on('checkout.error', (data: any) => {
-      this.handlePaymentEvent({
-        event_type: 'checkout.error',
-        data
-      });
-    });
-  }
-
-  /**
-   * Handle payment events and notify listeners
-   */
-  private handlePaymentEvent(event: PaymentEvent): void {
-    // Notify specific event listeners
-    const listener = this.eventListeners.get(event.event_type);
-    if (listener) {
-      listener(event);
-    }
-
-    // Notify global event listeners
-    const globalListener = this.eventListeners.get('*');
-    if (globalListener) {
-      globalListener(event);
-    }
-  }
-
-  /**
-   * Get error handler instance for external access
-   */
-  public getErrorHandler(): PaymentErrorHandler {
-    return this.errorHandler;
-  }
-
-  /**
-   * Get retry manager instance for external access
-   */
-  public getRetryManager(): RetryManager {
-    return this.retryManager;
-  }
-
-  /**
-   * Get recovery service instance for external access
-   */
-  public getRecoveryService(): ErrorRecoveryService {
-    return this.recoveryService;
-  }
-
-  /**
-   * Get validator instance for external access
-   */
-  public getValidator(): PaymentValidator {
-    return this.validator;
-  }
-
-  /**
-   * Get security manager instance for external access
-   */
-  public getSecurityManager(): SecurityManager {
-    return this.securityManager;
   }
 }
